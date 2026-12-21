@@ -23,31 +23,40 @@ final readonly class Database
         public string $username = '',
         public string $password = '',
         public ?string $admin = null,
+        /** The `.env` key a custom connection takes its database from; null for the drivers' own DB_DATABASE. */
+        public ?string $databaseKey = null,
     ) {}
 
     /**
-     * Null when DB_CONNECTION names a custom connection lwt can't read from the `.env` alone.
+     * Null when DB_CONNECTION names a custom connection that `$basePath`'s config/database.php doesn't settle.
      */
-    public static function fromEnv(EnvFile $env, string $basePath): ?self
+    public static function fromEnv(EnvFile $env, string $basePath, Runner $runner): ?self
     {
-        return self::fromValues($env->all(), $basePath);
+        return self::fromValues($env->all(), $basePath, $runner);
     }
 
     /**
      * @param  array<string, string>  $env
      */
-    public static function fromValues(array $env, string $basePath): ?self
+    public static function fromValues(array $env, string $basePath, Runner $runner): ?self
     {
         $driver = ($env['DB_CONNECTION'] ?? '') ?: 'sqlite';
+        $databaseKey = null;
 
         if (! in_array($driver, self::DRIVERS, true)) {
-            return null;
+            $custom = self::customConnection($driver, $env, $basePath, $runner);
+
+            if ($custom === null) {
+                return null;
+            }
+
+            ['driver' => $driver, 'databaseKey' => $databaseKey, 'env' => $env] = $custom;
         }
 
         if ($driver === 'sqlite') {
             $file = ($env['DB_DATABASE'] ?? '') ?: 'database/database.sqlite';
 
-            return new self($driver, str_starts_with($file, '/') || $file === ':memory:' ? $file : "{$basePath}/{$file}");
+            return new self($driver, str_starts_with($file, '/') || $file === ':memory:' ? $file : "{$basePath}/{$file}", databaseKey: $databaseKey);
         }
 
         return new self(
@@ -57,7 +66,47 @@ final readonly class Database
             port: $env['DB_PORT'] ?? ($driver === 'pgsql' ? '5432' : '3306'),
             username: $env['DB_USERNAME'] ?? 'root',
             password: $env['DB_PASSWORD'] ?? '',
+            databaseKey: $databaseKey,
         );
+    }
+
+    /**
+     * A connection with a name of its own, as the project's config/database.php defines it: its driver, and its
+     * settings under the DB_* names the drivers' own connections use. Null when its driver isn't one of ours or
+     * no `.env` key decides its database. The probe's output holds the password, so it is never shown.
+     *
+     * @param  array<string, string>  $env
+     * @return ?array{driver: string, databaseKey: string, env: array<string, string>}
+     */
+    private static function customConnection(string $name, array $env, string $basePath, Runner $runner): ?array
+    {
+        $result = $runner->run(
+            ['php', '-d', 'display_errors=stderr', __DIR__.'/connection-probe.php', $name],
+            $basePath,
+            ['LWT_ENV' => (string) json_encode($env, JSON_INVALID_UTF8_SUBSTITUTE)],
+        );
+        $lines = explode("\n", $result->output);
+        $config = $result->successful() ? json_decode((string) end($lines), true) : null;
+
+        if (! is_array($config) || ! in_array($config['driver'] ?? null, self::DRIVERS, true) || ! is_string($config['databaseKey'])) {
+            return null;
+        }
+
+        $settings = [];
+
+        foreach (['database', 'host', 'port', 'username', 'password'] as $setting) {
+            $value = $config[$setting] ?? null;
+
+            if (is_array($value)) {
+                return null;
+            }
+
+            if ($value !== null) {
+                $settings['DB_'.strtoupper($setting)] = (string) $value;
+            }
+        }
+
+        return ['driver' => $config['driver'], 'databaseKey' => $config['databaseKey'], 'env' => $settings];
     }
 
     /**
@@ -72,7 +121,7 @@ final readonly class Database
 
     public function named(string $database): self
     {
-        return new self($this->driver, $database, $this->host, $this->port, $this->username, $this->password, $this->admin);
+        return new self($this->driver, $database, $this->host, $this->port, $this->username, $this->password, $this->admin, $this->databaseKey);
     }
 
     /**
@@ -82,7 +131,7 @@ final readonly class Database
      */
     public function administeredBy(?string $admin): self
     {
-        return new self($this->driver, $this->database, $this->host, $this->port, $this->username, $this->password, $admin);
+        return new self($this->driver, $this->database, $this->host, $this->port, $this->username, $this->password, $admin, $this->databaseKey);
     }
 
     public function isSqlite(): bool

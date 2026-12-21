@@ -213,8 +213,8 @@ class Remove extends Command
             return null;
         }
 
-        $current = Database::fromEnv($env, $path);
-        $mainDatabase = Database::fromEnv(EnvFile::read("{$main}/.env"), $main);
+        $current = Database::fromEnv($env, $path, $this->runner);
+        $mainDatabase = Database::fromEnv(EnvFile::read("{$main}/.env"), $main, $this->runner);
 
         if ($current === null || $current->driver !== $made['driver'] || ($mainDatabase !== null && $mainDatabase->database === $made['name'])) {
             $this->console->warn("Not dropping {$made['name']}: the .env no longer matches what lwt made.");

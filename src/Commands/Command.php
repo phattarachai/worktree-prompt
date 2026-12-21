@@ -77,7 +77,7 @@ abstract class Command
             return $options->validate();
         }
 
-        $source = Database::fromEnv(EnvFile::read("{$main}/.env"), $main);
+        $source = Database::fromEnv(EnvFile::read("{$main}/.env"), $main, $this->runner);
 
         if ($database === null && $options->env === 'copy' && $source !== null) {
             $options->database = (string) select('Database', [
