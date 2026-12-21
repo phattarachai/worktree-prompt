@@ -15,6 +15,21 @@ function shop(string $driver): TestProject
     return $project;
 }
 
+/**
+ * A project whose DB_CONNECTION is `gold`, defined by this PHP array in config/database.php.
+ */
+function gold(string $connection, string $env): TestProject
+{
+    $project = project();
+    $project->write('config/database.php', "<?php\n\nreturn ['connections' => ['gold' => {$connection}]];\n");
+    $project->git('add', 'config/database.php');
+    $project->git('commit', '--quiet', '-m', 'Add config');
+    $project->git('push', '--quiet');
+    $project->write('.env', "APP_ENV=local\nDB_CONNECTION=gold\n{$env}");
+
+    return $project;
+}
+
 it('copies with the pg_dump and psql that fit the server, not the first on the PATH', function () {
     $project = shop('pgsql');
     $server = FakeServer::start('99.1 (Homebrew)');
@@ -319,3 +334,64 @@ it('fails when the database it should copy into is there and lwt did not make it
         ->and($server->created)->toBe(['shop_x'])
         ->and($output)->toContain('shop_x already exists and lwt didn\'t make it');
 })->with([['copy', 1], ['empty', 0]]);
+
+it('copies the database of a connection with a name of its own', function (string $prefix) {
+    $project = gold(
+        "['driver' => 'mysql', 'host' => env('{$prefix}_HOST', 'db.example.com'), 'port' => (int) env('{$prefix}_PORT', 3306), 'database' => env('{$prefix}_DATABASE'), 'username' => env('{$prefix}_USERNAME'), 'password' => env('{$prefix}_PASSWORD')]",
+        "{$prefix}_HOST=127.0.0.1\n{$prefix}_PORT=3307\n{$prefix}_DATABASE=shop\n{$prefix}_USERNAME=keeper\n{$prefix}_PASSWORD=s3cret-word\n",
+    );
+    $server = FakeServer::start('8.4.9');
+    $opened = [];
+    Connector::$using = function (string ...$connection) use ($server, &$opened) {
+        $opened[] = $connection;
+
+        return $server;
+    };
+    usePath(tools("{$project->root}/tools", ['mysqldump' => 'echo "SELECT 1;"', 'mysql' => 'cat > /dev/null']).":{$this->path}");
+
+    [$code, $output] = lwt(['add', 'feat/x', '-n', '--db=copy'], $project->path);
+
+    expect($code)->toBe(0)
+        ->and($opened[0])->toBe(['mysql:host=127.0.0.1;port=3307;', 'keeper', 's3cret-word'])
+        ->and($server->created)->toBe(['shop_x'])
+        ->and($output)->toContain('mysql shop_x on 127.0.0.1:3307 — a copy of shop')
+        ->and($output)->not->toContain('s3cret-word')
+        ->and(file_get_contents("{$project->root}/app-x/.env"))->toContain("{$prefix}_DATABASE=shop_x\n")
+        ->and(file_exists("{$project->root}/app-x/.migrated"))->toBeTrue();
+})->with(['the usual .env keys' => 'DB', '.env keys of its own' => 'GOLD']);
+
+it('copies and drops the SQLite file of a connection with a name of its own', function () {
+    $project = gold("['driver' => 'sqlite', 'database' => env('GOLD_FILE')]", '');
+    $shared = "{$project->root}/databases";
+    $project->write('shop.sqlite', '', $shared);
+    $project->write('.env', "APP_ENV=local\nDB_CONNECTION=gold\nGOLD_FILE={$shared}/shop.sqlite\n");
+
+    [$code] = lwt(['add', 'feat/x', '-n', '--db=copy'], $project->path);
+    $env = file_get_contents("{$project->root}/app-x/.env");
+    $files = array_map(basename(...), glob("{$shared}/*") ?: []);
+    lwt(['remove', 'feat/x', '-n', '--drop-db'], $project->path);
+
+    expect($code)->toBe(0)
+        ->and($env)->toContain("GOLD_FILE={$shared}/shop_x.sqlite\n")
+        ->and($files)->toBe(['shop.sqlite', 'shop_x.sqlite'])
+        ->and(array_map(basename(...), glob("{$shared}/*") ?: []))->toBe(['shop.sqlite']);
+});
+
+it('names the connection, and creates nothing, when it can\'t tell which database it opens', function (string $connection) {
+    $project = gold($connection, "DB_HOST=127.0.0.1\nDB_DATABASE=shop\nDB_URL=mysql://db.example.com/other\n");
+    $server = FakeServer::start('8.4.9');
+
+    [$code, $output] = lwt(['add', 'feat/x', '-n', '--db=copy'], $project->path);
+
+    expect($code)->toBe(1)
+        ->and($server->created)->toBe([])
+        ->and($output)->toContain('DB_CONNECTION=gold isn\'t pgsql, mysql, mariadb or sqlite, and config/database.php doesn\'t define it')
+        ->and(file_get_contents("{$project->root}/app-x/.env"))->toContain("DB_DATABASE=shop\n")
+        ->and(file_exists("{$project->root}/app-x/.migrated"))->toBeFalse();
+})->with([
+    'not defined' => 'null',
+    'another driver' => "['driver' => 'sqlsrv', 'database' => env('DB_DATABASE')]",
+    'a database no .env key sets' => "['driver' => 'mysql', 'database' => 'shop']",
+    'a URL that overrides it' => "['driver' => 'mysql', 'url' => env('DB_URL'), 'database' => env('DB_DATABASE')]",
+    'a config that fails' => "throw new Exception('broken')",
+]);

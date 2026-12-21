@@ -241,9 +241,9 @@ final class WorktreeSetup
     {
         $file = "{$this->path}/.env";
         $env = EnvFile::read(is_file($file) ? $file : "{$this->main}/.env");
-        $source = Database::fromEnv(EnvFile::read("{$this->main}/.env"), $this->main);
+        $source = Database::fromEnv(EnvFile::read("{$this->main}/.env"), $this->main, $this->console->runner);
 
-        $current = Database::fromEnv($env, $this->path);
+        $current = Database::fromEnv($env, $this->path, $this->console->runner);
         $state = State::read($this->git);
         $unfinished = $source !== null && ($state['unfinishedCopy']['driver'] ?? null) === $source->driver ? $source->named($state['unfinishedCopy']['name']) : null;
         $made = self::madeDatabase($state, $source);
@@ -265,7 +265,7 @@ final class WorktreeSetup
         }
 
         if ($source === null) {
-            $this->problem('DB_CONNECTION='.$env->get('DB_CONNECTION').' isn\'t pgsql, mysql, mariadb or sqlite — set DB_DATABASE in .env yourself.');
+            $this->problem('DB_CONNECTION='.$env->get('DB_CONNECTION').' isn\'t pgsql, mysql, mariadb or sqlite, and config/database.php doesn\'t define it as one of them with a database set in .env — give this worktree a database yourself.');
 
             return null;
         }
@@ -330,8 +330,8 @@ final class WorktreeSetup
         }
 
         // A relative SQLite path (or none: database/database.sqlite) already resolves inside this worktree.
-        if (! $target->isSqlite() || str_starts_with((string) $env->get('DB_DATABASE'), '/')) {
-            $env->set('DB_DATABASE', $target->database)->save();
+        if (! $target->isSqlite() || $target->databaseKey !== null || str_starts_with((string) $env->get('DB_DATABASE'), '/')) {
+            $env->set($target->databaseKey ?? 'DB_DATABASE', $target->database)->save();
         }
 
         if ($copy !== null && ! $this->copyData($source, $target, $copy)) {
@@ -467,7 +467,7 @@ final class WorktreeSetup
         }
 
         $command = ['php', 'artisan', 'migrate', '--force', '--no-interaction', ...($options->seed && $options->database === 'empty' ? ['--seed'] : [])];
-        $override = $database->isSqlite() ? [] : ['DB_DATABASE' => $database->database];
+        $override = $database->isSqlite() ? [] : [$database->databaseKey ?? 'DB_DATABASE' => $database->database];
         $result = $this->console->run($command, $this->path, "Migrating {$database->database}", $override);
 
         $result->successful()
@@ -749,7 +749,7 @@ final class WorktreeSetup
             $env[$key] = $value;
         }
 
-        $database = Database::fromValues($env, $this->path);
+        $database = Database::fromValues($env, $this->path, $this->console->runner);
 
         if ($database === null || $database->database === ':memory:') {
             return;

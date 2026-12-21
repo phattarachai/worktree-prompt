@@ -45,7 +45,8 @@ $ lwt add fix/login-redirect -n --db=copy
   database into it (`pg_dump | psql`, `mysqldump | mysql`, or the SQLite file), `--db=empty` migrates a new
   one. Either way the branch's migrations then run on *that* database, never on the shared one. When the branch
   already changes `database/migrations`, the prompt suggests a copy. A copy that fails is never migrated or called
-  a copy.
+  a copy. A connection with a name of its own (`DB_CONNECTION=shop`) works too: `config/database.php` says which
+  driver it is and which `.env` keys it reads.
 - **Nothing tracked is changed.** It never writes over a tracked file (a committed `.env.testing` stays as it
   is). Composer scripts that republish `public/` assets, or an install that rewrites a lockfile, are put back with
   `git restore` at the end, and new untracked files are listed.
