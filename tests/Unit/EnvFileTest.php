@@ -30,6 +30,17 @@ it('changes one line and keeps every other line as it was', function () {
     unlink($file);
 });
 
+it('changes the last of two lines with the same key, the one that counts', function () {
+    $file = tempnam(sys_get_temp_dir(), 'env');
+    file_put_contents($file, "DB_DATABASE=old\nDB_DATABASE=shop\n");
+
+    $env = EnvFile::read($file)->set('DB_DATABASE', 'shop_login');
+
+    expect($env->get('DB_DATABASE'))->toBe('shop_login');
+
+    unlink($file);
+});
+
 it('refuses to save through a symlink', function () {
     $project = project();
     symlink("{$project->path}/.env", "{$project->root}/linked.env");
