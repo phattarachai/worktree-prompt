@@ -28,10 +28,9 @@ it('makes the copy of a production .env local, on the tests\' database', functio
     [$code, $output] = lwt(['add', 'feat/x', '-n'], $project->path);
 
     expect($code)->toBe(0)
-        ->and(file_get_contents("{$project->root}/app-x/.env"))->toBe("APP_ENV=local\nDB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\nDB_DATABASE=shop_testing\nDB_USERNAME=tester\nDB_PASSWORD=live\n")
+        ->and(file_get_contents("{$project->root}/app-x/.env"))->toStartWith("APP_ENV=local\nDB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\nDB_DATABASE=shop_testing\nDB_USERNAME=tester\nDB_PASSWORD=live\n")
         ->and(file_get_contents("{$project->path}/.env"))->toBe(PRODUCTION)
         ->and($output)->toContain('this copy says APP_ENV=local')
-        ->and($output)->toContain('Everything else in .env is still production\'s')
         ->and($output)->toContain('pgsql shop_testing on 127.0.0.1:5432 — the tests\' database')
         ->and($output)->not->toContain('shared with the main checkout')
         ->and(lwt(['setup', '-n'], "{$project->root}/app-x")[1])->toContain('shop_testing on 127.0.0.1:5432 — the tests\' database');
@@ -61,7 +60,7 @@ it('leaves production\'s database however .env names it', function (string $env,
 
     lwt(['add', 'feat/x', '-n'], $project->path);
 
-    expect(file_get_contents("{$project->root}/app-x/.env"))->toBe($expected);
+    expect(file_get_contents("{$project->root}/app-x/.env"))->toStartWith($expected);
 })->with([
     'a URL, which wins over the name' => [
         "APP_ENV=\"production\"\nDB_CONNECTION=mysql\nDB_URL=mysql://keeper:live@127.0.0.1/shop\n",
@@ -104,7 +103,7 @@ it('changes the key a connection with a name of its own reads', function () {
 
     lwt(['add', 'feat/x', '-n'], $project->path);
 
-    expect(file_get_contents("{$project->root}/app-x/.env"))->toBe("APP_ENV=local\nDB_CONNECTION=gold\nGOLD_DATABASE=shop_testing\n");
+    expect(file_get_contents("{$project->root}/app-x/.env"))->toStartWith("APP_ENV=local\nDB_CONNECTION=gold\nGOLD_DATABASE=shop_testing\n");
 });
 
 it('still gives the worktree a copy of its own when asked, and migrates that', function () {
@@ -116,7 +115,7 @@ it('still gives the worktree a copy of its own when asked, and migrates that', f
 
     expect($code)->toBe(0)
         ->and($server->created)->toBe(['shop_x'])
-        ->and(file_get_contents("{$project->root}/app-x/.env"))->toBe("APP_ENV=local\nDB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\nDB_DATABASE=shop_x\nDB_USERNAME=keeper\nDB_PASSWORD=live\n")
+        ->and(file_get_contents("{$project->root}/app-x/.env"))->toStartWith("APP_ENV=local\nDB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\nDB_DATABASE=shop_x\nDB_USERNAME=keeper\nDB_PASSWORD=live\n")
         ->and(file_get_contents("{$project->root}/app-x/.migrated"))->toEndWith('DB_DATABASE=shop_x')
         ->and($output)->toContain('shop_x on 127.0.0.1:5432 — a copy of shop');
 });

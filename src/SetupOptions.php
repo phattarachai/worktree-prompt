@@ -20,6 +20,9 @@ final class SetupOptions
     /** @var list<string> auto: copy when the lockfile matches, else a clean install */
     public const array NODE = ['skip', 'auto', 'copy', 'install'];
 
+    /**
+     * @param  ?list<string>  $keep  `.env` keys that stay production's; null: whatever was kept before
+     */
     public function __construct(
         public string $vendor = 'auto',
         public string $env = 'copy',
@@ -30,6 +33,7 @@ final class SetupOptions
         public bool $build = false,
         public ?string $slug = null,
         public ?string $databaseAdmin = null,
+        public ?array $keep = null,
     ) {}
 
     public function validate(): self

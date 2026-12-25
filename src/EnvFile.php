@@ -21,15 +21,7 @@ final class EnvFile
 
     public function get(string $key): ?string
     {
-        $value = null;
-
-        foreach ($this->lines as $line) {
-            if (preg_match('/^\s*(?:export\s+)?'.preg_quote($key, '/').'\s*=(.*)$/', $line, $match) === 1) {
-                $value = self::unquote(trim($match[1]));
-            }
-        }
-
-        return $value;
+        return $this->all()[$key] ?? null;
     }
 
     /**
@@ -39,10 +31,8 @@ final class EnvFile
     {
         $values = [];
 
-        foreach ($this->lines as $line) {
-            if (preg_match('/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/', $line, $match) === 1) {
-                $values[$match[1]] = self::unquote(trim($match[2]));
-            }
+        foreach ($this->entries() as ['key' => $key, 'value' => $value]) {
+            $values[$key] = self::unquote($value);
         }
 
         return $values;
@@ -53,19 +43,74 @@ final class EnvFile
      */
     public function set(string $key, string $value): self
     {
-        $line = $key.'='.self::quote($value);
+        $lines = explode("\n", $key.'='.self::quote($value));
 
-        foreach (array_reverse($this->lines, true) as $index => $existing) {
-            if (preg_match('/^\s*(?:export\s+)?'.preg_quote($key, '/').'\s*=/', $existing) === 1) {
-                $this->lines[$index] = $line;
+        foreach (array_reverse($this->entries()) as $entry) {
+            if ($entry['key'] === $key) {
+                array_splice($this->lines, $entry['line'], $entry['length'], $lines);
 
                 return $this;
             }
         }
 
-        $this->lines[] = $line;
+        array_push($this->lines, ...$lines);
 
         return $this;
+    }
+
+    public function remove(string $key): self
+    {
+        foreach (array_reverse($this->entries()) as $entry) {
+            if ($entry['key'] === $key) {
+                array_splice($this->lines, $entry['line'], $entry['length']);
+            }
+        }
+
+        return $this;
+    }
+
+    /**
+     * Every `KEY=value`, in order. A double-quoted value (a private key) may run over several lines.
+     *
+     * @return list<array{key: string, value: string, line: int, length: int}>
+     */
+    private function entries(): array
+    {
+        $entries = [];
+        $count = count($this->lines);
+
+        for ($index = 0; $index < $count; $index++) {
+            if (preg_match('/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/', $this->lines[$index], $match) !== 1) {
+                continue;
+            }
+
+            $value = trim($match[2]);
+            $length = 1;
+
+            if (str_starts_with($value, '"') && ! self::isClosed($value)) {
+                $whole = $value;
+
+                for ($next = $index + 1; $next < $count; $next++) {
+                    $whole .= "\n".$this->lines[$next];
+
+                    if (self::isClosed($whole)) {
+                        [$value, $length] = [$whole, $next - $index + 1];
+
+                        break;
+                    }
+                }
+            }
+
+            $entries[] = ['key' => $match[1], 'value' => $value, 'line' => $index, 'length' => $length];
+            $index += $length - 1;
+        }
+
+        return $entries;
+    }
+
+    private static function isClosed(string $value): bool
+    {
+        return preg_match('/^"(?:[^"\\\\]++|\\\\.)*+"/s', $value) === 1;
     }
 
     /**
@@ -82,7 +127,7 @@ final class EnvFile
 
     private static function unquote(string $value): string
     {
-        if (preg_match('/^"((?:[^"\\\\]|\\\\.)*)"/', $value, $match) === 1) {
+        if (preg_match('/^"((?:[^"\\\\]++|\\\\.)*+)"/s', $value, $match) === 1) {
             return stripcslashes($match[1]);
         }
 
@@ -95,7 +140,8 @@ final class EnvFile
 
     private static function quote(string $value): string
     {
-        if (preg_match('/^[\w.\/:@,+-]*$/', $value) === 1) {
+        // An app key too: `php artisan key:generate` finds its line only without quotes.
+        if (preg_match('/^(?:[\w.\/:@,+-]*|base64:[A-Za-z0-9+\/]+=*)$/', $value) === 1) {
             return $value;
         }
 

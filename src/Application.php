@@ -85,6 +85,7 @@ class Application
             '  --build                    npm run build (implies --npm)',
             '  --vendor=auto|copy|install vendor: a real copy when composer.lock matches (default), never a symlink',
             '  --env=copy|symlink         .env: a copy (default), or a symlink to the main checkout\'s',
+            '  --keep=<KEY,…>             Next to a production checkout: .env keys to leave production\'s (* allowed)',
             '',
             'add:     --base=<ref> (default origin/HEAD) --path=<folder> (default ../<app>-<branch>) --no-fetch',
             'remove:  --delete-branch | --keep-branch   --drop-db | --keep-db   --db-admin=<user>',
