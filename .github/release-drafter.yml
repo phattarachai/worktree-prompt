@@ -41,7 +41,7 @@ categories:
     when:
       labels: ['patch']
 
-change-template: '- $TITLE (#$NUMBER) @$AUTHOR'
+change-template: '- $CHANGE_TITLE ($CHANGE_REFERENCE) $CHANGE_AUTHORS'
 change-title-escapes: '\<*_&'
 
 autolabeler:
