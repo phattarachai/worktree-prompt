@@ -7,7 +7,7 @@ namespace Phattarachai\WorktreePrompt;
  * folder (`.git/worktrees/<name>/worktree-prompt.json`): outside the working tree, never committed,
  * and gone when git removes the worktree.
  *
- * @phpstan-type Data array{database?: array{driver: string, name: string, host: string, port: string, admin?: string}, unfinishedCopy?: ?array{driver: string, name: string}, madeEmpty?: ?array{driver: string, name: string}, base?: string}
+ * @phpstan-type Data array{database?: array{driver: string, name: string, host: string, port: string, admin?: string}, unfinishedCopy?: ?array{driver: string, name: string}, madeEmpty?: ?array{driver: string, name: string}, copied?: ?array{driver: string, name: string}, keep?: list<string>, base?: string}
  */
 final class State
 {

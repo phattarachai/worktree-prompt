@@ -58,6 +58,7 @@ abstract class Command
         $build = self::flag($args, '--build');
         $url = self::option($args, 'url');
         $database = self::option($args, 'db');
+        $keep = self::option($args, 'keep');
 
         $options = new SetupOptions(
             vendor: self::option($args, 'vendor') ?? 'auto',
@@ -68,6 +69,7 @@ abstract class Command
             node: $node ?? 'skip',
             build: $build,
             databaseAdmin: self::option($args, 'db-admin'),
+            keep: $keep === null ? null : array_values(array_filter(array_map(trim(...), explode(',', $keep)))),
         );
 
         if ($args !== []) {

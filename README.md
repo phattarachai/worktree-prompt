@@ -48,7 +48,7 @@ $ lwt add fix/login-redirect -n --db=copy
   a copy. A connection with a name of its own (`DB_CONNECTION=shop`) works too: `config/database.php` says which
   driver it is and which `.env` keys it reads.
 - **Never on production.** Where the main checkout is the live app (its `.env` says `APP_ENV=production`), the
-  worktree's copy says `APP_ENV=local` and leaves production's database: see
+  worktree's copy says `APP_ENV=local` and leaves production's database, Redis, queue, mail and API keys: see
   [below](#next-to-a-live-app).
 - **Nothing tracked is changed.** It never writes over a tracked file (a committed `.env.testing` stays as it
   is). Composer scripts that republish `public/` assets, or an install that rewrites a lockfile, are put back with
@@ -119,6 +119,7 @@ are in.
 | `--build` | `npm run build` (or pnpm, yarn, bun), implies `--npm` |
 | `--vendor=auto\|copy\|install` | Force a copy or a `composer install` |
 | `--env=copy\|symlink` | `.env` as a copy (default) or a symlink to the main checkout's; a symlink can't have its own database or URL |
+| `--keep=<KEY,…>` | [Next to a live app](#next-to-a-live-app): `.env` keys that stay production's |
 | `--base=<ref>`, `--path=<folder>`, `--no-fetch` | `add`: where to branch from, where to put it, skip `git fetch` |
 | `--delete-branch`, `--drop-db` | `remove` without a terminal: what to take down besides the folder |
 | `-n`, `--no-interaction` | No prompts, only the defaults and the flags |
@@ -138,11 +139,25 @@ worktree as production, on production's database. So in the copy:
 - A database lwt would make but that is already there is not used or migrated: it may be another live app's.
 - `--env=symlink` is refused, and gitignored `.env.*` files that say `APP_ENV=production` aren't copied.
 
-`lwt setup` does the same to a worktree whose `.env` still says production, and keeps a database of its own.
+- Queue, cache, session, broadcasting and mail use drivers that stay in the worktree (`sync`, `file`, `null`, `log`),
+  under the key names of older Laravel versions too.
+- `REDIS_HOST` is `no-redis-in-this-worktree.invalid`, a name that never resolves, so code that uses Redis directly fails
+  and says why. Another database number would not be safe: `FLUSHDB` ignores prefixes, and `FLUSHALL` ignores numbers.
+- Credentials are emptied: every key whose name says key, secret, token, password, DSN, webhook, cookie or the like, and
+  URLs with a login or a key in them. The database login stays. An S3 key pair gets a value that isn't valid, because an
+  S3 client with an empty one goes looking for others in `~/.aws`.
+- `APP_KEY` is a new one, except with `--db=copy`: the copied data may be encrypted with production's.
 
-**The rest of `.env` stays production's**: Redis, cache, queue, mail, storage, API keys, and the databases of any other
-connection. `php artisan optimize:clear` in the worktree can empty the live app's cache, and a job dispatched there can
-run in production. Change those keys before you use them.
+It prints the names of the keys it changed, never a value. `lwt setup` does all of this to a worktree that is already
+there, and changes only what is still the main checkout's: a value you set for the worktree stays, and so does a database
+of its own.
+
+When a worktree really needs one of them, name it: `lwt add feat/x --keep=STRIPE_SECRET` or `--keep='AWS_*'`. `lwt setup`
+remembers the list, puts back what it had emptied, and forgets the list with `--keep=`.
+
+**What lwt can't see stays production's**: a default in `config/`, a service that needs no credential (`SOMETHING_URL`),
+the databases of any other connection, and paths. A `.env` value that is a path outside the worktree is not changed, but
+listed in a warning: a command that cleans such a folder deletes the live app's files.
 
 ### Gitignored files a project needs in every worktree
 

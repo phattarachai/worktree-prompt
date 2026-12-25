@@ -147,7 +147,7 @@ final class WorktreeSetup
             $this->console->done("{$name} — copied (gitignored, so the branch never had it)");
         }
 
-        $this->leaveProduction();
+        $this->leaveProduction($options);
     }
 
     private function production(): bool
@@ -158,23 +158,77 @@ final class WorktreeSetup
     /**
      * Also for a `.env` that was already there: a hook, or an earlier lwt, may have copied production's as it is.
      */
-    private function leaveProduction(): void
+    private function leaveProduction(SetupOptions $options): void
     {
         $file = "{$this->path}/.env";
 
-        if (! $this->production() || ! is_file($file) || is_link($file) || ! ProductionEnv::is(EnvFile::read($file))) {
+        if (! $this->production() || ! is_file($file) || is_link($file)) {
             return;
         }
 
-        $this->productionEnv()->leave(EnvFile::read($file), $this->testingEnv(), $this->path);
-        $this->console->done('.env — the main checkout\'s says APP_ENV=production, so this copy says APP_ENV=local and leaves production\'s database');
+        $before = file_get_contents($file);
 
-        if (is_file($cached = "{$this->path}/bootstrap/cache/config.php")) {
+        if (ProductionEnv::is(EnvFile::read($file))) {
+            $this->productionEnv()->leave(EnvFile::read($file), $this->testingEnv(), $this->path);
+            $this->console->done('.env — the main checkout\'s says APP_ENV=production, so this copy says APP_ENV=local and leaves production\'s database');
+        }
+
+        $this->switchOffServices($options);
+
+        if (file_get_contents($file) !== $before && is_file($cached = "{$this->path}/bootstrap/cache/config.php")) {
             unlink($cached);
             $this->console->done('bootstrap/cache/config.php — removed: it may hold production\'s .env');
         }
+    }
 
-        $this->console->warn('Everything else in .env is still production\'s: Redis, cache, queue, mail, storage and API keys. cache:clear or optimize:clear here can empty production\'s cache, and a job dispatched here can run in production.');
+    /**
+     * Prints the names of the keys, never a value.
+     */
+    private function switchOffServices(SetupOptions $options): void
+    {
+        $state = State::read($this->git);
+        $keep = $options->keep ?? $state['keep'] ?? [];
+
+        if ($options->keep !== null) {
+            State::merge($this->git, ['keep' => $keep]);
+        }
+
+        $env = EnvFile::read("{$this->path}/.env");
+        $result = $this->productionServices()->switchOff($env, $keep, $this->holdsProductionData($state, $env));
+
+        if ($result['changed'] !== [] || $result['emptied'] !== [] || $result['restored'] !== []) {
+            $env->save();
+        }
+
+        $result['changed'] === [] || $this->console->done('.env — off production\'s services, so changed: '.implode(', ', $result['changed']));
+        $result['emptied'] === [] || $this->console->done('.env — emptied production\'s credentials: '.implode(', ', $result['emptied']));
+        $result['changed'] === [] && $result['emptied'] === [] || $this->console->line('    <fg=gray>--keep=KEY leaves one as it is. Not covered: a default in config/, and a service that needs no credential.</>');
+        $keep === [] || $this->console->warn('Still production\'s, as --keep asked: '.implode(', ', $keep));
+        $result['unused'] === [] || $this->console->warn('--keep names nothing lwt would have changed: '.implode(', ', $result['unused']));
+
+        $outside = ProductionServices::outsidePaths($env, $this->path);
+        $outside === [] || $this->console->warn('Paths outside this worktree, maybe production\'s real files — whatever writes or deletes there does it for real: '.implode(', ', $outside));
+    }
+
+    private function productionServices(): ProductionServices
+    {
+        return new ProductionServices(EnvFile::read("{$this->main}/.env"), $this->productionEnv()->passwordKeys());
+    }
+
+    /**
+     * Whether this `.env` is on a copy of production's database. Before `copied` was kept, one not made empty was a copy.
+     *
+     * @param  Data  $state
+     */
+    private function holdsProductionData(array $state, EnvFile $env): bool
+    {
+        $copy = $state['copied'] ?? null;
+
+        if ($copy === null && ($state['madeEmpty'] ?? null) === null && ($state['unfinishedCopy'] ?? null) === null) {
+            $copy = $state['database'] ?? null;
+        }
+
+        return $copy !== null && ($copy['driver'] === 'sqlite' || $copy['name'] === $env->get($this->productionEnv()->key()));
     }
 
     private function productionEnv(): ProductionEnv
@@ -364,7 +418,7 @@ final class WorktreeSetup
 
             if (! $exists) {
                 $target->create();
-                State::merge($this->git, ['madeEmpty' => $options->database === 'empty' ? $reference : null]);
+                State::merge($this->git, ['madeEmpty' => $options->database === 'empty' ? $reference : null, ...(isset($state['copied']) ? ['copied' => null] : [])]);
 
                 // A SQLite file inside the worktree goes with the folder; anything else lwt remove drops.
                 if (! str_starts_with($target->database, $this->path.'/')) {
@@ -404,6 +458,17 @@ final class WorktreeSetup
             $this->summary['database'] = $this->describeUnfinished($source, $target);
 
             return null;
+        }
+
+        if ($production && $copy !== null) {
+            State::merge($this->git, ['copied' => $reference]);
+            $env = EnvFile::read($file);
+            $restored = $this->productionServices()->restoreAppKeys($env);
+
+            if ($restored !== []) {
+                $env->save();
+                $this->console->done('.env — production\'s '.implode(' and ', $restored).' again: the copied data may be encrypted with it');
+            }
         }
 
         if ($copy !== null || $unfinished !== null) {

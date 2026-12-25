@@ -41,6 +41,19 @@ it('changes the last of two lines with the same key, the one that counts', funct
     unlink($file);
 });
 
+it('reads and replaces a quoted value of several lines as one', function () {
+    $file = tempnam(sys_get_temp_dir(), 'env');
+    file_put_contents($file, "KEY=\"one\nTWO=\nthree\"\nOPEN=\"never closed\nNEXT=1\n");
+
+    $env = EnvFile::read($file);
+
+    expect($env->all())->toBe(['KEY' => "one\nTWO=\nthree", 'OPEN' => '"never closed', 'NEXT' => '1'])
+        ->and($env->set('KEY', "four\nfive")->get('KEY'))->toBe("four\nfive")
+        ->and($env->set('KEY', '')->remove('OPEN')->all())->toBe(['KEY' => '', 'NEXT' => '1']);
+
+    unlink($file);
+});
+
 it('refuses to save through a symlink', function () {
     $project = project();
     symlink("{$project->path}/.env", "{$project->root}/linked.env");

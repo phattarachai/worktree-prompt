@@ -138,8 +138,21 @@ final readonly class ProductionEnv
         return $tests !== null && $tests->isSameAs($this->source->named($name)) && $tests->driver === $this->source->driver ? $tests : null;
     }
 
-    private function key(): string
+    /**
+     * The `.env` key that decides the database.
+     */
+    public function key(): string
     {
         return $this->source->databaseKey ?? 'DB_DATABASE';
+    }
+
+    /**
+     * The `.env` keys of the database login: a connection with a name of its own may read GOLD_PASSWORD beside GOLD_DATABASE.
+     *
+     * @return list<string>
+     */
+    public function passwordKeys(): array
+    {
+        return ['DB_PASSWORD', (string) preg_replace('/[^_]+$/', 'PASSWORD', $this->key())];
     }
 }
