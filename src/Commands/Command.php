@@ -6,6 +6,7 @@ use Phattarachai\WorktreePrompt\Console;
 use Phattarachai\WorktreePrompt\Database;
 use Phattarachai\WorktreePrompt\EnvFile;
 use Phattarachai\WorktreePrompt\Git;
+use Phattarachai\WorktreePrompt\ProductionEnv;
 use Phattarachai\WorktreePrompt\Runner;
 use Phattarachai\WorktreePrompt\SetupOptions;
 use Phattarachai\WorktreePrompt\UserError;
@@ -73,6 +74,12 @@ abstract class Command
             throw new UserError('Unknown option: '.implode(' ', $args).' — see lwt --help.');
         }
 
+        $production = ProductionEnv::is(EnvFile::read("{$main}/.env"));
+
+        if ($production && $options->env === 'symlink') {
+            throw new UserError('The main checkout\'s .env says APP_ENV=production: a symlink to it would run this worktree as production. Leave --env out for a copy that doesn\'t.');
+        }
+
         if (! Runner::interactive()) {
             return $options->validate();
         }
@@ -81,7 +88,9 @@ abstract class Command
 
         if ($database === null && $options->env === 'copy' && $source !== null) {
             $options->database = (string) select('Database', [
-                'shared' => "Shared — the main checkout's {$source->database}",
+                'shared' => $production
+                    ? "Never production's {$source->database}: the tests' database, or none"
+                    : "Shared — the main checkout's {$source->database}",
                 'copy' => "Its own, a copy of {$source->database} (migrations then run on it)",
                 'empty' => 'Its own, empty — php artisan migrate',
             ], default: $suggestedDatabase, hint: $suggestedDatabase === 'copy' ? 'This branch changes database/migrations.' : 'Pick its own when the branch adds or changes migrations.');

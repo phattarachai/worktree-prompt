@@ -47,6 +47,9 @@ $ lwt add fix/login-redirect -n --db=copy
   already changes `database/migrations`, the prompt suggests a copy. A copy that fails is never migrated or called
   a copy. A connection with a name of its own (`DB_CONNECTION=shop`) works too: `config/database.php` says which
   driver it is and which `.env` keys it reads.
+- **Never on production.** Where the main checkout is the live app (its `.env` says `APP_ENV=production`), the
+  worktree's copy says `APP_ENV=local` and leaves production's database: see
+  [below](#next-to-a-live-app).
 - **Nothing tracked is changed.** It never writes over a tracked file (a committed `.env.testing` stays as it
   is). Composer scripts that republish `public/` assets, or an install that rewrites a lockfile, are put back with
   `git restore` at the end, and new untracked files are listed.
@@ -108,7 +111,7 @@ are in.
 
 | Option | |
 |---|---|
-| `--db=shared\|empty\|copy` | The main checkout's database (default), a new empty one (migrated), or a copy of it |
+| `--db=shared\|empty\|copy` | The main checkout's database (default; [never production's](#next-to-a-live-app)), a new empty one (migrated), or a copy of it |
 | `--seed` | Seed the new empty database |
 | `--db-admin=<user>` | Create the database as `root` or `postgres` when the app's own user may not; it is then granted to (MySQL) or owned by (Postgres) the app's user. A password comes from `LWT_DB_ADMIN_PASSWORD` |
 | `--url=<url>` | `APP_URL` for the worktree |
@@ -122,6 +125,24 @@ are in.
 
 A database is only ever created on this machine. When `DB_HOST` is another server, the shared database is kept,
 and without a terminal the setup fails, so a script or an agent never continues on the wrong database.
+
+### Next to a live app
+
+When the main checkout's `.env` says `APP_ENV=production`, a plain copy would run every artisan command of the
+worktree as production, on production's database. So in the copy:
+
+- `APP_ENV` is `local`, and `DB_URL` / `DATABASE_URL` are emptied (they win over `DB_DATABASE`).
+- The database is the one `.env.testing` names, when it is on the same server. Otherwise it is
+  `no_database_in_this_worktree`, which doesn't exist, so a command that needs one fails and says why. `--db=empty`
+  and `--db=copy` still make one, and when that fails the worktree stays off production.
+- A database lwt would make but that is already there is not used or migrated: it may be another live app's.
+- `--env=symlink` is refused, and gitignored `.env.*` files that say `APP_ENV=production` aren't copied.
+
+`lwt setup` does the same to a worktree whose `.env` still says production, and keeps a database of its own.
+
+**The rest of `.env` stays production's**: Redis, cache, queue, mail, storage, API keys, and the databases of any other
+connection. `php artisan optimize:clear` in the worktree can empty the live app's cache, and a job dispatched there can
+run in production. Change those keys before you use them.
 
 ### Gitignored files a project needs in every worktree
 

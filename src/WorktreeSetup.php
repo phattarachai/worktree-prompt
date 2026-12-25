@@ -137,9 +137,54 @@ final class WorktreeSetup
                 continue;
             }
 
+            if ($this->production() && ProductionEnv::is(EnvFile::read($file))) {
+                $this->console->skip("{$name} — not copied: it says APP_ENV=production");
+
+                continue;
+            }
+
             $this->console->run(['cp', '-p', $file, $name], $this->path);
             $this->console->done("{$name} — copied (gitignored, so the branch never had it)");
         }
+
+        $this->leaveProduction();
+    }
+
+    private function production(): bool
+    {
+        return ProductionEnv::is(EnvFile::read("{$this->main}/.env"));
+    }
+
+    /**
+     * Also for a `.env` that was already there: a hook, or an earlier lwt, may have copied production's as it is.
+     */
+    private function leaveProduction(): void
+    {
+        $file = "{$this->path}/.env";
+
+        if (! $this->production() || ! is_file($file) || is_link($file) || ! ProductionEnv::is(EnvFile::read($file))) {
+            return;
+        }
+
+        $this->productionEnv()->leave(EnvFile::read($file), $this->testingEnv(), $this->path);
+        $this->console->done('.env — the main checkout\'s says APP_ENV=production, so this copy says APP_ENV=local and leaves production\'s database');
+
+        if (is_file($cached = "{$this->path}/bootstrap/cache/config.php")) {
+            unlink($cached);
+            $this->console->done('bootstrap/cache/config.php — removed: it may hold production\'s .env');
+        }
+
+        $this->console->warn('Everything else in .env is still production\'s: Redis, cache, queue, mail, storage and API keys. cache:clear or optimize:clear here can empty production\'s cache, and a job dispatched here can run in production.');
+    }
+
+    private function productionEnv(): ProductionEnv
+    {
+        return new ProductionEnv(EnvFile::read("{$this->main}/.env"), $this->main, $this->console->runner);
+    }
+
+    private function testingEnv(): EnvFile
+    {
+        return EnvFile::read("{$this->path}/.env.testing");
     }
 
     private function storage(): void
@@ -247,8 +292,11 @@ final class WorktreeSetup
         $state = State::read($this->git);
         $unfinished = $source !== null && ($state['unfinishedCopy']['driver'] ?? null) === $source->driver ? $source->named($state['unfinishedCopy']['name']) : null;
         $made = self::madeDatabase($state, $source);
+        $production = $this->production();
+        $offProduction = $production && is_file($file) ? $this->productionEnv()->describe($env, $this->testingEnv(), $current) : null;
 
         $this->summary['database'] = match (true) {
+            $offProduction !== null => $offProduction,
             $current === null => 'the main checkout\'s',
             $source !== null && $unfinished?->describe() === $current->describe() => $this->describeUnfinished($source, $current),
             default => $current->describe().' — '.$this->whose($current, $source, $made),
@@ -265,12 +313,16 @@ final class WorktreeSetup
         }
 
         if ($source === null) {
-            $this->problem('DB_CONNECTION='.$env->get('DB_CONNECTION').' isn\'t pgsql, mysql, mariadb or sqlite, and config/database.php doesn\'t define it as one of them with a database set in .env — give this worktree a database yourself.');
+            $this->problem('DB_CONNECTION='.($production ? EnvFile::read("{$this->main}/.env") : $env)->get('DB_CONNECTION').' isn\'t pgsql, mysql, mariadb or sqlite, and config/database.php doesn\'t define it as one of them with a database set in .env — give this worktree a database yourself.');
 
             return null;
         }
 
-        $kept = $current === null || $current->isSameAs($source) ? 'kept the shared database' : "kept {$current->database}";
+        $kept = match (true) {
+            $current?->database === ProductionEnv::NO_DATABASE => 'this worktree has no database',
+            $current === null || $current->isSameAs($source) => 'kept the shared database',
+            default => "kept {$current->database}",
+        };
 
         if (! $source->isLocal() && ! (Runner::interactive() && confirm("DB_HOST={$source->host} is not this machine. Create a database there anyway?", default: false))) {
             $this->problem("DB_HOST={$source->host} is not this machine — {$kept}. Point .env at a local server first.");
@@ -290,6 +342,13 @@ final class WorktreeSetup
             $exists = $target->exists();
 
             if ($exists && $made?->database !== $target->database && ! $target->isSqlite()) {
+                // It may be another live app's.
+                if ($production) {
+                    $this->problem("{$target->database} already exists and lwt didn't make it — not using or migrating it where the main checkout is production; {$kept}.");
+
+                    return null;
+                }
+
                 $foreign = "{$target->database} already exists and lwt didn't make it — using it as is, and lwt remove won't drop it.";
                 $options->database === 'copy' ? $this->problem("{$foreign} Nothing was copied into it.") : $this->console->warn($foreign);
             }
@@ -331,7 +390,14 @@ final class WorktreeSetup
 
         // A relative SQLite path (or none: database/database.sqlite) already resolves inside this worktree.
         if (! $target->isSqlite() || $target->databaseKey !== null || str_starts_with((string) $env->get('DB_DATABASE'), '/')) {
-            $env->set($target->databaseKey ?? 'DB_DATABASE', $target->database)->save();
+            $env->set($target->databaseKey ?? 'DB_DATABASE', $target->database);
+
+            // The tests' database came with the tests' user.
+            if ($production && $target->databaseKey === null && ! $target->isSqlite()) {
+                $env->set('DB_USERNAME', $source->username)->set('DB_PASSWORD', $source->password);
+            }
+
+            $env->save();
         }
 
         if ($copy !== null && ! $this->copyData($source, $target, $copy)) {
@@ -751,7 +817,7 @@ final class WorktreeSetup
 
         $database = Database::fromValues($env, $this->path, $this->console->runner);
 
-        if ($database === null || $database->database === ':memory:') {
+        if ($database === null || in_array($database->database, [':memory:', ProductionEnv::NO_DATABASE], true)) {
             return;
         }
 

@@ -48,11 +48,14 @@ final class EnvFile
         return $values;
     }
 
+    /**
+     * On the last line that sets it: that is the one Laravel (and get()) reads when a key is there twice.
+     */
     public function set(string $key, string $value): self
     {
         $line = $key.'='.self::quote($value);
 
-        foreach ($this->lines as $index => $existing) {
+        foreach (array_reverse($this->lines, true) as $index => $existing) {
             if (preg_match('/^\s*(?:export\s+)?'.preg_quote($key, '/').'\s*=/', $existing) === 1) {
                 $this->lines[$index] = $line;
 
