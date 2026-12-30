@@ -245,19 +245,26 @@ class Git
     }
 
     /**
+     * `origin` first when there is one, then git's own order, which is alphabetical.
+     *
      * @return list<string>
      */
     public function remotes(): array
     {
-        return array_values(array_filter(explode("\n", $this->value(['remote']))));
+        $remotes = array_values(array_filter(explode("\n", $this->value(['remote']))));
+
+        return in_array('origin', $remotes, true) ? ['origin', ...array_values(array_diff($remotes, ['origin']))] : $remotes;
     }
 
     /**
-     * `origin/main` (what origin/HEAD points at), else the first of origin/main, origin/master; null without a remote.
+     * `origin/main` (what origin/HEAD points at), else the first of origin/main, origin/master. Other remotes only
+     * count when there is no origin; null when nothing is found.
      */
     public function defaultRemoteBranch(): ?string
     {
-        foreach ($this->remotes() as $remote) {
+        $remotes = $this->remotes();
+
+        foreach (in_array('origin', $remotes, true) ? ['origin'] : $remotes as $remote) {
             $head = $this->value(['symbolic-ref', '--quiet', '--short', "refs/remotes/{$remote}/HEAD"]);
 
             if ($head !== '') {

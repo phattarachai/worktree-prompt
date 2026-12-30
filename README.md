@@ -99,7 +99,7 @@ fits, it says so and creates no database.
 
 With a terminal, `lwt add` asks for whatever you didn't pass. A new branch is made from `origin/HEAD` (usually
 `origin/main`) with `--no-track`, so its first push sets the upstream to its own name. A branch that exists only
-on the remote is checked out tracking it.
+on the remote is checked out tracking it. With several remotes, `origin` always wins; the output names the base used.
 
 `lwt setup` is for worktrees something else made: plain `git worktree add`, git-prompt's Worktrees tab, or an
 AI agent's worktree in `.claude/worktrees/`. It is safe to run again; whatever is already in place is kept.

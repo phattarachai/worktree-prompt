@@ -44,6 +44,55 @@ it('branches from the --base given', function () {
         ->and(file_exists("{$project->root}/app-on-develop/develop.txt"))->toBeTrue();
 });
 
+it('branches from origin when another remote sorts before it, with or without origin/HEAD', function (bool $hasOriginHead) {
+    $project = project();
+    $project->olderRemote('gitlab');
+    $project->git('remote', 'set-head', 'gitlab', 'main');
+    $hasOriginHead || $project->git('remote', 'set-head', 'origin', '--delete');
+
+    [$code, $output] = lwt(['add', 'feat/two-remotes', '-n', '--no-fetch'], $project->path);
+
+    expect($code)->toBe(0)
+        ->and($output)->toContain('new branch feat/two-remotes from origin/main')
+        ->and(file_exists("{$project->root}/app-two-remotes/current.txt"))->toBeTrue();
+})->with(['origin/HEAD set' => true, 'no origin/HEAD' => false]);
+
+it('does not branch from another remote when the default branch of origin is unknown', function () {
+    $project = project();
+    $project->olderRemote('gitlab');
+    $project->git('push', '--quiet', 'origin', 'main:develop');
+    $project->git('remote', 'set-head', 'origin', '--delete');
+    $project->git('update-ref', '-d', 'refs/remotes/origin/main');
+
+    [$code, $output] = lwt(['add', 'feat/unknown-default', '-n', '--no-fetch'], $project->path);
+
+    expect($code)->toBe(0)
+        ->and($output)->toContain('new branch feat/unknown-default from main')
+        ->and(file_exists("{$project->root}/app-unknown-default/current.txt"))->toBeTrue();
+});
+
+it('branches from the only remote there is, whatever its name', function () {
+    $project = project();
+    $project->git('remote', 'rename', 'origin', 'upstream');
+
+    [$code, $output] = lwt(['add', 'feat/no-origin', '-n', '--no-fetch'], $project->path);
+
+    expect($code)->toBe(0)
+        ->and($output)->toContain('new branch feat/no-origin from upstream/main');
+});
+
+it('tracks origin for a branch that several remotes have', function () {
+    $project = project();
+    $project->olderRemote('gitlab');
+    $project->git('push', '--quiet', 'gitlab', 'main:feat/shared');
+    $project->git('push', '--quiet', 'origin', 'main:feat/shared');
+
+    [$code, $output] = lwt(['add', 'feat/shared', '-n', '--no-fetch'], $project->path);
+
+    expect($code)->toBe(0)
+        ->and($output)->toContain('feat/shared, tracking origin/feat/shared');
+});
+
 it('refuses a branch checked out in another worktree, and a folder that is in use', function () {
     $project = project();
     $project->worktree('feat/busy');
