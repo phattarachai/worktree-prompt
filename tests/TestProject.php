@@ -73,6 +73,18 @@ final class TestProject
     }
 
     /**
+     * A second remote with an older `main` than origin's, from a bare `<root>/<name>.git`.
+     */
+    public function olderRemote(string $name): void
+    {
+        self::exec($this->root, ['git', 'clone', '--quiet', '--bare', 'origin.git', "{$name}.git"]);
+        self::commit($this->path, 'current.txt');
+        $this->git('push', '--quiet', 'origin', 'main');
+        $this->git('remote', 'add', $name, "{$this->root}/{$name}.git");
+        $this->git('fetch', '--quiet', $name);
+    }
+
+    /**
      * A submodule at `$path`, committed and pushed, from a bare `<root>/<name>.git` of its own.
      */
     public function submodule(string $path = 'lib', string $name = 'lib', ?string $in = null): void
